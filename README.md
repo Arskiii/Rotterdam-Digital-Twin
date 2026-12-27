@@ -4,6 +4,14 @@ A browser-based city intelligence platform for **the whole of Rotterdam**: the r
 network, every mapped traffic light, a quarter-million buildings and a live agent-based
 traffic simulation — wrapped in a dark tactical operations UI.
 
+## Explore Rotterdam
+
+Open **Unit map → Explore** to ride a service, reveal tunnels under the Maas,
+switch lighting and weather, inspect road speeds or enable shared mobility.
+**Roads → Test closure** carries a selected bridge into Intelligence for a
+paired diversion and signal comparison. See the [mobility guide](docs/mobility.md)
+for data sources, projection limits, AIS setup and rebuilding regional paths.
+
 ## Scenario workspace
 
 The city map and Intelligence pages are joined by a [Scenario lab](lab/) for
@@ -137,10 +145,10 @@ Run the Python pipeline checks with
 looking at, because these are different questions and one map cannot answer
 all three honestly:
 
-- **LIVE** — only what was measured. Real transit vehicles, sensor-measured
-  congestion, real incidents and bridge openings. It deliberately does *not*
-  draw synthetic traffic: the NDW network gives flows at 610 stations, not
-  vehicle positions, so cars nobody observed would be fiction.
+- **LIVE** combines current observations with labelled estimates. NDW measures
+  road speeds and flows. Cars, cyclists, pedestrians and queues are modelled.
+  Public transport moves along mapped paths between reported calls. Independent
+  layers add NS timing estimates, aircraft, available rentals and configured AIS.
 - **SIMULATION** — the model, with the variables unlocked: fleet density,
   demand curve, signal program, injected incidents.
 - **HISTORY** — the archive, scrubbed. Congestion over the last day, week or
@@ -169,13 +177,10 @@ minutes, including while an open tab receives no newer package.
   in the sim, with event-log announcements naming the street
 - **Bascule bridge openings** (NDW situation feed): a bridge open for shipping
   severs its car edges in the sim until it closes — traffic reroutes live
-- **Real transit, with identity** (OVapi GTFS-RT): every tram, metro, bus and
-  Waterbus ferry in the coverage area, carrying its line, trip, the stop it is
-  working toward and whether it is berthed. Click one to follow it; the
-  readout gives the age of its position fix rather than a speed, because
-  OVapi publishes neither speed nor bearing for rail and inventing one would
-  be a fabricated measurement. Heading comes from where a vehicle was actually
-  observed to move.
+- **Public transport** uses reported OVapi vehicle identities, fresh fixes and
+  scheduled calls adjusted for reported delays. The renderer follows directed
+  OSM or GTFS paths where available. Direction and speed along these paths are
+  estimates. The tracking chip identifies the source and age of an update.
 - **Departure boards**: click any RET metro or tram station for what is
   coming, where it is going, in how many minutes and how late it is running.
   Scheduled time + live running delay, which is the arithmetic a platform

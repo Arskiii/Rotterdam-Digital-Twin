@@ -22,8 +22,8 @@
 
 import type { LiveSnapshot } from "./live";
 
-/** 0 tram · 1 metro · 2 bus · 3 train — the feed's own ordering. */
-export const KIND_LABEL = ["TRAM", "METRO", "BUS", "FERRY"];
+/** 0 tram · 1 metro · 2 bus · 3 train · 4 ferry — the feed's own ordering. */
+export const KIND_LABEL = ["TRAM", "METRO", "BUS", "TRAIN", "FERRY"];
 
 export type LineState =
   /** vehicles are out and at least one trip reported a running delay */

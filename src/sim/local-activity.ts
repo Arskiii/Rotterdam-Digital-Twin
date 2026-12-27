@@ -6,6 +6,7 @@ import type { Graph } from "../data/loader";
 type Agent = { edge: number; mode: number; s: number; backward: boolean; speed: number };
 type Exit = { edge: number; backward: boolean };
 export class LocalActivity {
+  measured = new Map<number, number>();
   readonly capacity = 240;
   readonly data = new Float32Array(this.capacity * 4);
   readonly ids = Int32Array.from({ length: this.capacity }, (_, i) => i);
@@ -61,6 +62,7 @@ export class LocalActivity {
     this.count = this.agents.length;
     for (let i = 0; i < this.agents.length; i++) {
       let a = this.agents[i];
+      if (a.mode === 0) a.speed = Math.min(11, e.speed[a.edge] / 3.6, this.measured.get(a.edge) ?? Infinity);
       a.s += a.speed * dt;
       if (a.s >= e.len[a.edge]) {
         const node = a.backward ? e.a[a.edge] : e.b[a.edge];

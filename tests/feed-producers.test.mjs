@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { trains } from '../server/mobility.mjs';
 import { test } from 'node:test';
 import { parseTraffic, parseVehiclePositions, parseTripDelays, realtimeTime, cachedSource, parseWater, fetchAir } from '../scripts/fetch-live.mjs';
 
@@ -41,6 +42,21 @@ const message = (...parts) => Buffer.concat(parts);
 const header = (time = sec) => field(1, message(field(1, '2.0'), field(3, time, 0)));
 const trip = (id) => field(1, message(field(1, id), field(5, 'route')));
 const vehicle = (id, at) => field(2, field(4, message(trip(id), field(2, message(field(1, float(51.92), 5), field(2, float(4.48), 5))), field(5, at, 0))));
+
+test('NS stop predictions keep dwell, reject cancelled services and exclude non-NS lines', () => {
+  const update = (service, cancelled = false) => {
+    const descriptor = field(1, message(field(1, 'trip1'), field(4, cancelled ? 3 : 0, 0), field(1003, field(1, service))));
+    const call = (id, t) => field(2, message(field(4, id), field(2, field(2, sec + t, 0)),
+      field(3, message(field(1, 23, 0), field(2, sec + t + 60, 0)))));
+    return field(2, field(3, message(descriptor, call('A', -30), call('B', 120))));
+  };
+  const wire = message(header(), update('IFF:SPR:6000'), update('IFF:IC:2000', true), update('OTHER:123'));
+  const { rows } = trains(wire, now, { A: [1, 2], B: [3, 4] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].line, 'SPR 6000');
+  assert.equal(rows[0].delay, 23);
+  assert.deepEqual(rows[0].plan, [[1, 2, sec - 30], [1, 2, sec + 30], [3, 4, sec + 120], [3, 4, sec + 180]]);
+});
 
 test('GTFS headers and individual positions cannot freshen stale, unknown or future fixes', () => {
   const positions = message(header(), vehicle('fresh', sec - 120), vehicle('old', sec - 500), vehicle('unknown', 0), vehicle('future', sec + 120));

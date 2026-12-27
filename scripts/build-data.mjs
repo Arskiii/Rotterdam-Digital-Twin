@@ -906,7 +906,11 @@ let transitRoutes = 0;
   const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 45;
 
   if (existsSync(join(RAW, "transit.json"))) {
-    for (const rel of loadJSON("transit.json").elements) {
+    const elements = loadJSON("transit.json").elements;
+    // Overpass embeds geometry, but way tags are separate elements.
+    const tagsByWay = new Map(loadJSON("rail.json").elements.map(w => [w.id, w.tags]));
+    for (const w of elements) if (w.type === "way") tagsByWay.set(w.id, w.tags);
+    for (const rel of elements) {
       if (rel.type !== "relation") continue;
       const kind = rel.tags?.route === "tram" ? 0 : 1; // subway/light_rail → metro
       const ref = String(rel.tags?.ref ?? "?").slice(0, 12);
@@ -921,7 +925,7 @@ let transitRoutes = 0;
       for (const m of rel.members ?? []) {
         if (m.type !== "way" || !m.geometry || m.geometry.length < 2) continue;
         if (/platform/.test(m.role ?? "")) continue;
-        const tags = m.tags ?? {};
+        const tags = tagsByWay.get(m.ref) ?? m.tags ?? {};
         const tun = (tags.tunnel && tags.tunnel !== "no") || tags.covered === "yes" ? 1 : 0;
         let pts = simplify(m.geometry.map((g) => [px(g.lon), py(g.lat)]), 0.8);
         if (pts.length < 2) continue;
@@ -931,8 +935,10 @@ let transitRoutes = 0;
         }
         const end = chain[chain.length - 1];
         if (near(end, pts[0])) {
+          end[2] = tun; // flags belong to the segment starting at this point
           for (let i = 1; i < pts.length; i++) chain.push([pts[i][0], pts[i][1], tun]);
         } else if (near(end, pts[pts.length - 1])) {
+          end[2] = tun;
           for (let i = pts.length - 2; i >= 0; i--) chain.push([pts[i][0], pts[i][1], tun]);
         } else {
           flush();

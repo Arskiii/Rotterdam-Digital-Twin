@@ -7,6 +7,7 @@
 // A* routing per mode over each mode's reachable core; time-of-day demand;
 // incidents with rerouting.
 
+import { roadConditions, sampleDemand } from "./measured";
 import { parseGraph, MODE_CAR, type Graph } from "../data/loader";
 import type { MainToWorker, MetricsMsg, DistrictStat, InitMsg } from "./protocol";
 
@@ -98,6 +99,7 @@ let scenario: ScenarioState | null = null;
 let burst: { edges: Int32Array; walkEdges: Int32Array; carsLeft: number; walkLeft: number; truckChance: number } | null = null;
 
 // NDW calibration: real veh/h per matched undirected edge
+let measured: ReturnType<typeof roadConditions> | null = null;
 let ndwEdgeFlow: Map<number, number> | null = null;
 let ndwTodMin = 0;
 let liveClock = false; // clock follows Rotterdam, not the simulation
@@ -530,6 +532,15 @@ const TRIP_SHAPE = [
 
 function spawn(mode: number, originEdge = -1, truckChance = TRUCK_SHARE) {
   if (freeList.length === 0) return;
+  // Bias at most 18% of local motor trips. Use the usual routing and lane
+  // capacity checks, and leave experiments and external traffic untouched.
+  if (liveClock && mode === 0 && originEdge < 0 && measured?.total &&
+      rand() < Math.min(.18, measured.total * .025)) {
+    const e = sampleDemand(measured, rand());
+    const d = e * 2 + (dExists[e*2+1] && rand() < .5 ? 1 : 0);
+    if (dExists[d] && !dBlocked[d] && (G.edges.modeMask[e] & MODE_CAR) &&
+        (G.inCore[dSource[d]] & G.inCore[dTarget[d]] & MODE_CAR)) originEdge = d;
+  }
   for (let tries = 0; tries < 4; tries++) {
     const a = originEdge >= 0 ? originEdge : sampleSpawnEdge(mode);
     if (a < 0) return;
@@ -842,6 +853,9 @@ function stepVehicles(dt: number) {
     const len = dLen[d];
     const e = d >> 1;
     let v0 = modeSpeed(d, mode) * vV0f[id];
+    if (liveClock && measured && (mode === 0 || mode === 3)) {
+      v0 = Math.min(v0, measured.speeds.get(e) ?? Infinity);
+    }
     const s = vS[id];
     const v = vV[id];
 
@@ -1495,6 +1509,7 @@ self.onmessage = (ev: MessageEvent<MainToWorker>) => {
       post({ type: "event", level: "ok", text: "LIVE INCIDENT CLEARED — SEGMENT RESTORED", x: entry.x, y: entry.y, live: true });
     }
   } else if (msg.type === "ndw") {
+    measured = msg.live ? roadConditions(G, msg.stations) : null;
     ndwEdgeFlow = new Map();
     ndwCounts = new Map();
     ndwOrder = new Int32Array(msg.stations.length).fill(-1);

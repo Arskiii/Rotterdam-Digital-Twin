@@ -183,7 +183,7 @@ async function main() {
     console.log("Transit routes…");
     await fetchToFile(
       "transit.json",
-      `[out:json][timeout:300];relation["type"="route"]["route"~"^(tram|subway|light_rail)$"](${bboxStr(BBOX)});out geom qt;`,
+      `[out:json][timeout:300];relation["type"="route"]["route"~"^(tram|subway|light_rail)$"](${bboxStr(BBOX)})->.routes;.routes out geom qt;way(r.routes);out tags qt;`,
       "transit routes"
     );
   }

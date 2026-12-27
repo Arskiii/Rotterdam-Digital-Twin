@@ -248,6 +248,8 @@ export function buildWater(water: { verts: Float32Array; tris: Uint32Array }): T
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0 },
+      uDay: { value: 0 },
+      uCut: { value: 0 },
       fogColor: { value: new THREE.Color(0x0a0a0b) },
       fogNear: { value: 8000 },
       fogFar: { value: 30000 },
@@ -266,6 +268,8 @@ export function buildWater(water: { verts: Float32Array; tris: Uint32Array }): T
       varying vec3 vW;
       varying float vFogDepth;
       uniform float uTime;
+      uniform float uDay;
+      uniform float uCut;
       uniform vec3 fogColor;
       uniform float fogNear;
       uniform float fogFar;
@@ -276,7 +280,7 @@ export function buildWater(water: { verts: Float32Array; tris: Uint32Array }): T
         return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
       }
       void main() {
-        vec3 base = vec3(0.075, 0.088, 0.1);
+        vec3 base = mix(vec3(0.075, 0.088, 0.1),vec3(.17,.39,.47),uDay);
         float n1 = vnoise(vW.xz * 0.004 + vec2(uTime * 0.015, 0.0));
         float n2 = vnoise(vW.xz * 0.011 - vec2(0.0, uTime * 0.02));
         float band = sin(vW.x * 0.012 + vW.z * 0.017 + n1 * 9.0 + uTime * 0.25);
@@ -285,7 +289,7 @@ export function buildWater(water: { verts: Float32Array; tris: Uint32Array }): T
         band2 = smoothstep(0.9, 0.995, band2);
         vec3 col = base + vec3(0.075, 0.085, 0.095) * (band * 0.6 + band2 * 0.45) + vec3(0.02) * n2;
         float fogF = smoothstep(fogNear, fogFar, vFogDepth);
-        gl_FragColor = vec4(mix(col, fogColor, fogF), 1.0);
+        gl_FragColor = vec4(mix(col, fogColor, fogF), 1.0-uCut*.62);
       }`,
   });
   mat.depthWrite = false;
@@ -315,6 +319,9 @@ const buildingMat = new THREE.ShaderMaterial({
   uniforms: {
     uOrigin: { value: new THREE.Vector2() },
     uAmbient: { value: 1 },
+    uCityDay: { value: -1 },
+    uRide: { value: new THREE.Vector4() },
+    uCut: { value: 0 },
     fogColor: { value: new THREE.Color(0x0a0a0b) },
     fogNear: { value: 8000 },
     fogFar: { value: 30000 },
@@ -341,11 +348,22 @@ const buildingMat = new THREE.ShaderMaterial({
     uniform float fogNear;
     uniform float fogFar;
     uniform float uAmbient;
+    uniform float uCityDay;
+    uniform vec4 uRide;
+    uniform float uCut;
     void main() {
       vec3 fdx = dFdx(vW);
       vec3 fdy = dFdy(vW);
       vec3 N = normalize(cross(fdx, fdy));
       if (!gl_FrontFacing) N = -N; // roof tiles render double-sided
+      // The city model includes solid station halls and canopies. Cut a
+      // sightline to the followed vehicle without hiding the rest of the block.
+      if(uRide.w>0. && vFogDepth<185.) {
+        vec3 axis=uRide.xyz-cameraPosition;
+        vec3 rel=vW-cameraPosition;
+        float t=clamp(dot(rel,axis)/max(1.,dot(axis,axis)),0.,1.);
+        if(length(rel-axis*t)<uRide.w)discard;
+      }
       // stylized monochrome shading
       float top = clamp(N.y, 0.0, 1.0);
       float side = clamp(dot(N, normalize(vec3(0.5, 0.0, 0.62))), 0.0, 1.0);
@@ -356,13 +374,56 @@ const buildingMat = new THREE.ShaderMaterial({
         + vec3(0.052) * top;             // roof
       col += vec3(0.07) * clamp(vH / 150.0, 0.0, 1.0);   // towers read lighter
       col *= 0.66 + 0.34 * clamp(vW.y / 8.0, 0.0, 1.0);  // grounded AO
-      col *= uAmbient;                                    // sim-clock daylight
+      col *= uAmbient;
+      if(uCityDay>=0.0) {
+        // Roof shells are double-sided and can use either winding.
+        float roof=abs(N.y);
+        vec2 block=floor(vW.xz/128.)+floor(N.xz*12.);
+        float variation=fract(sin(dot(block,vec2(23.71,34.41)))*4375.41);
+        vec3 stone=mix(vec3(.47,.53,.57),vec3(.78,.68,.54),variation);
+        float light=.60+side*.27+back*.09+roof*.40;
+        if(roof>.25)stone=mix(stone,vec3(.39,.45,.48),.85);
+        vec3 sky=mix(vec3(.12,.17,.24),stone,uCityDay)*light;
+        float windowX=abs(N.x)>abs(N.z)?vW.z:vW.x;
+        vec2 uv=vec2(windowX/3.5,vW.y/3.4);
+        float lit=fract(sin(dot(floor(uv),vec2(14.31,73.41)))*4890.22);
+        if(roof<.18 && vW.y>2.0 && vFogDepth<1900.0 && fract(uv.x)>.27 && fract(uv.y)>.39) {
+          vec3 pane=mix(vec3(.065,.105,.15),vec3(.21,.36,.43),uCityDay);
+          if(lit>.72)pane=mix(pane,vec3(1.,.79,.44),1.0-uCityDay);
+          sky=mix(sky,pane,1.0-smoothstep(600.,1900.,vFogDepth));
+        }
+        col=sky*(.68+.32*smoothstep(0.,13.,vW.y));
+      }
+      if(uCut>.5)col=mix(col,vec3(.11,.18,.22),.48);
       float fogF = smoothstep(fogNear, fogFar, vFogDepth);
       gl_FragColor = vec4(mix(col, fogColor, fogF), 1.0);
     }`,
 });
 
+export function rideSightline(point?:THREE.Vector3,radius=0){
+  const u=buildingMat.uniforms.uRide.value;
+  if(point)u.set(point.x,point.y,point.z,radius);
+  else u.set(0,0,0,0);
+}
+
+export function cityTheme(meshes: CityMeshes,fog: THREE.Fog,day:number,cut:boolean) {
+  const water=meshes.water.material as THREE.ShaderMaterial;
+  water.uniforms.uDay.value=Math.max(0,day);
+  water.uniforms.uCut.value=Number(cut);
+  water.uniforms.fogColor.value.copy(fog.color);
+  water.transparent=cut;
+  const ground=meshes.ground.material as THREE.MeshBasicMaterial;
+  ground.transparent=cut;ground.opacity=cut?.76:1;ground.depthWrite=!cut;
+  ground.color.setHex(0x0c0c0d);
+  if(day>=0)ground.color.setHex(0x18272e).lerp(dayGround,day);
+  buildingMat.uniforms.fogColor.value.copy(fog.color);
+  buildingMat.uniforms.uCityDay.value=day;
+  buildingMat.uniforms.uCut.value=Number(cut);
+}
+const dayGround=new THREE.Color(0x879b87);
+
 export function syncFog(fog: THREE.Fog) {
+  buildingMat.uniforms.fogColor.value.copy(fog.color);
   buildingMat.uniforms.fogNear.value = fog.near;
   buildingMat.uniforms.fogFar.value = fog.far;
 }
@@ -422,6 +483,9 @@ function makeTileMesh(tile: BuildingTile, apos: number[], idx: number[], doubleS
   mat.uniforms.fogNear = buildingMat.uniforms.fogNear;
   mat.uniforms.fogFar = buildingMat.uniforms.fogFar;
   mat.uniforms.uAmbient = buildingMat.uniforms.uAmbient;
+  mat.uniforms.uCityDay = buildingMat.uniforms.uCityDay;
+  mat.uniforms.uRide = buildingMat.uniforms.uRide;
+  mat.uniforms.uCut = buildingMat.uniforms.uCut;
   if (doubleSide) mat.side = THREE.DoubleSide;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.matrixAutoUpdate = false;

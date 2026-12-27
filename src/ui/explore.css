@@ -1,0 +1,241 @@
+#explore-panel {
+  position: absolute;
+  z-index: 31;
+  top: 58px;
+  right: 14px;
+  width: min(335px, calc(100% - 28px));
+  background: rgba(15, 18, 20, 0.985);
+  border: 1px solid #41494c;
+  box-shadow: 0 12px 40px #0006;
+  color: #e7eded;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  padding: 15px;
+  max-height: calc(100% - 78px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#explore-panel [hidden],
+#explore-panel[hidden],
+body:not([data-page="map"]) #explore-panel {
+  display: none;
+}
+#explore-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+#explore-panel button,
+#explore-panel select,
+#track-chip #ride-camera {
+  background: #202628;
+  border: 1px solid #3b4448;
+  padding: 7px 10px;
+  color: #e1e9e9;
+  font: inherit;
+  letter-spacing: 0;
+  text-align: center;
+  min-height: 32px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+#track-chip #ride-camera {
+  font-size: 11px;
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 3px 4px;
+  color: #8ee2d1;
+}
+#explore-panel select {
+  width: 100%;
+  text-align: left;
+  text-overflow: ellipsis;
+  min-width: 0;
+  color-scheme: dark;
+}
+#explore-panel button:disabled,
+#explore-panel select:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+#explore-panel button:not(:disabled):hover {
+  border-color: #8ee2d1;
+  color: #8ee2d1;
+}
+#explore-panel #explore-close {
+  background: transparent;
+  border: 0;
+  font-size: 21px;
+  padding: 0;
+  width: 32px;
+}
+#explore-panel .ex-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 10px 0 16px;
+}
+#explore-panel .ex-tabs button {
+  padding: 8px 0;
+  background: none;
+  color: #b1bbbd;
+  border: none;
+  border-bottom: 1px solid #394245;
+  border-radius: 0;
+}
+#explore-panel .ex-tabs button[aria-pressed="true"] {
+  border-color: #8ee2d1;
+  color: #8ee2d1;
+}
+#explore-panel h3 {
+  margin: 17px 0 9px;
+  color: #b3bfc1;
+  font: 600 10px/1.3 monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+}
+#explore-panel .ex-places {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#explore-panel .ex-places button {
+  flex-grow: 1;
+}
+#explore-panel .ex-row {
+  display: flex;
+  gap: 7px;
+  margin: 8px 0;
+}
+#explore-panel .ex-row button {
+  flex: 1;
+}
+#explore-panel .ex-primary,
+#explore-panel .ex-row [aria-pressed="true"] {
+  color: #96eedb;
+  background: #183731;
+  border-color: #356659;
+}
+#explore-panel .ex-wide {
+  width: 100%;
+  margin-top: 5px;
+}
+#explore-panel p {
+  margin: 8px 0 3px;
+  color: #acb8bb;
+  line-height: 1.56;
+  font-size: 11.5px;
+}
+#explore-panel label {
+  display: flex;
+  gap: 9px;
+  min-height: 37px;
+  align-items: center;
+}
+#explore-panel small {
+  margin-left: auto;
+  color: #8ee2d1;
+  font-size: 10px;
+}
+#explore-panel label select {
+  width: 58%;
+  margin-left: auto;
+}
+#explore-panel input {
+  accent-color: #8ee2d1;
+}
+#explore-panel input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+#explore-panel .ex-legend,
+#explore-panel .ex-rent {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.ex-legend span:first-child,
+.ex-rent span:first-child {
+  color: #5ce5a4;
+}
+.ex-legend span:nth-child(2) {
+  color: #ffb72a;
+}
+.ex-legend span:nth-child(3) {
+  color: #ff675b;
+}
+.ex-rent span:last-child {
+  color: #f18dff;
+}
+#bridge-chart {
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+}
+#bridge-chart:not(:empty) {
+  height: 34px;
+}
+#bridge-chart span {
+  flex: 1;
+  background: #5c767b;
+}
+#bridge-chart .active {
+  background: #8ee2d1;
+}
+#bridge-time {
+  width: 100%;
+  margin: 4px 0;
+}
+#hud:has(#explore-panel:not([hidden])) {
+  z-index: 45;
+}
+body:has(#explore-panel:not([hidden])) #study-picker,
+body[data-riding]
+  :is(
+    #dock,
+    #study-picker,
+    #markers,
+    #map-activity,
+    #map-tools,
+    #street-chip,
+    #unit-card,
+    #perf-card,
+    #tether
+  ) {
+  visibility: hidden !important;
+}
+body[data-riding] #scene-canvas {
+  pointer-events: none;
+}
+@media (max-width: 780px) {
+  body:has(#explore-panel:not([hidden])) #dock {
+    visibility: hidden;
+  }
+  #explore-panel {
+    top: 54px;
+    right: 8px;
+    width: min(350px, calc(100% - 16px));
+    max-height: calc(100% - 64px);
+  }
+  #explore-panel button,
+  #explore-panel select,
+  #explore-panel label {
+    min-height: 40px;
+  }
+  #track-chip.on {
+    max-width: calc(100% - 12px);
+    padding: 4px;
+    gap: 5px;
+  }
+  #track-chip #ride-camera {
+    min-height: 35px;
+    max-width: 108px;
+  }
+  #scale-switch #explore-btn {
+    padding: 5px 8px;
+  }
+}

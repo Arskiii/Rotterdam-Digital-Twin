@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-export const CITY_FILES = ["meta.json", "roads.bin", "graph.bin", "water.bin", "rail.bin", "buildings.bin", "transit.bin", "districts.bin"];
+export const CITY_FILES = ["meta.json", "roads.bin", "graph.bin", "water.bin", "rail.bin", "buildings.bin", "transit.bin", "districts.bin", "service-paths.json"];
 
 // Content, rather than counts in meta.json, also catches height-only rebuilds.
 export function cityAssetVersions(directory) {

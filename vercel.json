@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
+    "api/mobility.js": {
+      "maxDuration": 15,
+      "regions": ["fra1"],
+      "includeFiles": "{city.config.json,data/rail-stops.json}"
+    },
     "api/live.js": {
       "maxDuration": 15,
       "regions": ["fra1"],

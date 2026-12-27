@@ -15,6 +15,8 @@ import { watchForNewBuild } from "./data/buildwatch";
 import { CityVersionError, fetchCityBuffer, fetchCityJson } from "./data/city-assets";
 import { startSimulationWorker } from "./sim/start-worker";
 import { App } from "./ui/app";
+import { MobilityFeed } from "./data/mobility";
+import { roadConditions, stationUpdate } from "./sim/measured";
 import { LocalActivity } from "./sim/local-activity";
 import { siteUrl } from "./ui/siteUrl";
 import { performanceStage, performanceFrame } from "./ui/performance";
@@ -108,7 +110,7 @@ export async function mountMap(ui: ReturnType<typeof buildChrome>, live: LiveFee
     releaseToGPU(districtLines.geometry); // fixed boundaries, drawn once, never edited
     const ndwLayer = new NdwLayer(data.ndw?.stations ?? []);
     const airLayer = new AirLayer();
-    const fixesLayer = new LiveTransitLayer();
+    const fixesLayer = new LiveTransitLayer(data.transit);
     const stopsLayer = new LiveStopsLayer();
     const liveIncidentsLayer = new LiveIncidentsLayer();
     const resilience = new ResilienceLayers(dataBase, view.scene);
@@ -197,22 +199,53 @@ export async function mountMap(ui: ReturnType<typeof buildChrome>, live: LiveFee
     }
 
     // ---- live city feeds: NDW traffic + bridges, OVapi transit, water, weather, air ----
+    let explorer: import("./ui/explore").Explorer | undefined;
+    // Start the city-wide markers immediately. Load street models, lighting
+    // and the ride cameras only when the user enters a local view.
+    const mobility = new MobilityFeed(fixesLayer, rows => explorer?.setRentals(rows), lifetime.signal);
+    const explore = document.createElement("button");
+    explore.id = "explore-btn";
+    explore.textContent = "Explore";
+    ui.hud.querySelector("#scale-switch")!.append(explore);
+    cleanups.push(() => explore.remove());
+    let loadingExplore = false, openExplore = false;
+    const loadExplore = () => {
+      if (explorer || loadingExplore) return;
+      loadingExplore = true;
+      void import("./ui/explore").then(({ Explorer }) => {
+        if (lifetime.signal.aborted) return;
+        explorer = new Explorer(app, fixesLayer, mobility, explore, lifetime.signal);
+        explore.textContent = "Explore";
+        if (openExplore) explorer.show(true);
+      }).catch(error => {
+        console.warn("Explore unavailable", error);
+        explore.textContent = "Retry Explore";
+      });
+    };
+    explore.onclick = () => {
+      openExplore = true;
+      if (explore.textContent === "Retry Explore") loadingExplore = false;
+      loadExplore();
+    };
+    void fetchCityJson<unknown>(dataBase, "service-paths.json", 20000)
+      .then(rows => { if (!lifetime.signal.aborted) fixesLayer.supplement(rows); })
+      .catch(error => console.warn("Regional route shapes unavailable", error));
     let liveWater: LiveSnapshot["water"] | null = null;
     let liveValidity = "";
     const validity = (snap: LiveSnapshot) => [snap.traffic?.t, snap.vehicles?.t, snap.departures?.t,
       snap.bridges?.length, snap.incidents?.length, snap.weather?.t, snap.water?.t, snap.air?.t].join("|");
+    let hadTraffic = false;
     const applyLive = (raw: LiveSnapshot) => {
       const snap = currentLiveSnapshot(raw);
       liveValidity = validity(snap);
-      if (snap.traffic?.s.length && data.ndw?.stations.length) {
-        // refresh station flows in place; unmeasured stations keep their snapshot value
-        const flows = data.ndw.stations.map((s) => s.flow);
-        for (const [i, flow] of snap.traffic.s) if (i < flows.length) flows[i] = flow;
+      if ((snap.traffic?.s.length || hadTraffic) && data.ndw?.stations.length) {
+        const stations = stationUpdate(data.ndw.stations, snap.traffic?.s ?? []);
+        localActivity.measured = roadConditions(data.graph, stations).speeds;
+        hadTraffic = !!snap.traffic?.s.length;
         sim.postMessage({
-          type: "ndw",
-          stations: data.ndw.stations.map((s, i) => ({ edge: s.edge, flow: flows[i] })),
-          todMin: snap.traffic.todMin,
-          live: true,
+          type: "ndw", stations,
+          todMin: snap.traffic?.todMin ?? data.ndw.todMin,
+          live: hadTraffic,
         });
       }
       sim.postMessage({
@@ -237,7 +270,11 @@ export async function mountMap(ui: ReturnType<typeof buildChrome>, live: LiveFee
         ndwLayer.setLive(ratios);
       }
       const at = Date.parse(snap.vehicles?.t ?? "");
-      fixesLayer.set(snap.vehicles?.v ?? [], snap.vehicles?.plan, Number.isFinite(at) ? at : undefined);
+      const details = { ...snap.vehicles?.details };
+      for (const rows of Object.values(snap.departures?.dep ?? {})) {
+        for (const r of rows) details[r[6]] ??= { destination: r[2], delay: r[5] ? r[4] : null };
+      }
+      fixesLayer.set(snap.vehicles?.v ?? [], snap.vehicles?.plan, Number.isFinite(at) ? at : undefined, details);
       stopsLayer.set(snap.departures?.stops ?? {}, snap.departures?.dep ?? {});
       if (!snap.traffic?.s.length) ndwLayer.setLive(data.ndw?.stations.map(() => null) ?? []);
       airLayer.set(snap.air?.s ?? []);
@@ -320,7 +357,10 @@ export async function mountMap(ui: ReturnType<typeof buildChrome>, live: LiveFee
         if (live.snapshot && validity(currentLiveSnapshot(live.snapshot)) !== liveValidity) applyLive(live.snapshot);
       }
       app.frame(now);
-      view.renderer.render(view.scene, view.camera);
+      mobility.tick(Date.now(), app.mode === "live" && app.page === "map");
+      if (view.distance < 2600 || app.track) loadExplore();
+      const camera = explorer?.update(now, daylight) ?? view.camera;
+      view.renderer.render(view.scene, camera);
       performanceStage("map-ready");
       fpsBox.frames++;
       const span = now - fpsBox.t0;

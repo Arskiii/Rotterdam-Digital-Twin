@@ -186,13 +186,13 @@ export class SceneCtx {
   private static readonly REDUCED =
     typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  flyTo(target: THREE.Vector3, distance: number, dur = 900) {
+  flyTo(target: THREE.Vector3, distance: number, dur = 900, bearing?:number) {
     // 1ms, not 0: the easing divides by this, and a zero duration turns the
     // first frame's 0/0 into NaN positions for the camera.
     if (SceneCtx.REDUCED) dur = 1;
     const dir = this.camera.position.clone().sub(this.controls.target);
-    const polar = Math.min(Math.PI * 0.33, Math.acos(dir.y / dir.length()));
-    const azim = Math.atan2(dir.x, dir.z);
+    const polar = bearing===undefined ? Math.min(Math.PI * 0.33, Math.acos(dir.y / dir.length())) : Math.PI*.35;
+    const azim = bearing ?? Math.atan2(dir.x, dir.z);
     const pos1 = new THREE.Vector3(
       target.x + Math.sin(azim) * Math.sin(polar) * distance,
       target.y + Math.cos(polar) * distance,

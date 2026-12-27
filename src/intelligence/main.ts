@@ -112,11 +112,20 @@ export function mountIntelligence(root: HTMLElement, feed: LiveFeed, dataBase: s
   }
   function renderBridgeOptions() {
     const select = $("#bridge-select") as HTMLSelectElement;
-    const previous = select.value;
+    const requested = root.dataset.exploreBridge;
+    const previous = select.selectedOptions[0]?.textContent;
     select.replaceChildren(new Option("Erasmusbrug — hypothetical", "erasmus"));
     const current = latest ? currentLiveSnapshot(latest).bridges ?? [] : [];
     for (const [index, bridge] of (latest?.bridges ?? []).entries()) if (current.includes(bridge)) select.add(new Option(`${bridge.name} — currently reported open`, `live:${index}`));
-    if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+    // Retain a bridge by name as openings appear, expire or change order.
+    const option = [...select.options].find(o => requested !== undefined
+      ? (requested ? o.textContent === requested + " — currently reported open" : o.value === "erasmus")
+      : o.textContent === previous);
+    if (option) select.value = option.value;
+    if (requested !== undefined && latest) {
+      delete root.dataset.exploreBridge;
+      if (!option) $("#scenario-status").textContent = "The selected opening expired. Erasmusbrug is a hypothetical closure.";
+    }
   }
 
   function table(headers: { text: string; numeric?: boolean }[], rows: (string | number | null)[][]): HTMLElement {
@@ -327,13 +336,35 @@ export function mountIntelligence(root: HTMLElement, feed: LiveFeed, dataBase: s
       for (const [index, flow] of freshTraffic?.s ?? []) { const edge = ndw.stations[index]?.edge; if (edge !== undefined && edge >= 0) measured.set(edge, flow); }
       const stations = ndw.stations.filter((s) => s.edge >= 0).map((s) => ({ edge: s.edge, flow: measured.get(s.edge) ?? 0 }));
       const base: Omit<Experiment, "seed"> = { program: "actuated", clockMin, density: 2400, warmupSec: 90, measureSec: 180, stations };
-      const baseline: ExperimentResultMsg[] = [], closure: ExperimentResultMsg[] = [];
+      const program = $<HTMLSelectElement>("#whatif-program").value;
+      const baseline: ExperimentResultMsg[] = [], closure: ExperimentResultMsg[] = [], alternate: ExperimentResultMsg[] = [];
       for (const [i, seed] of WHATIF_SEEDS.entries()) {
         baseline.push(await runArm({ ...base, seed }, status, `Baseline run ${i + 1} of ${WHATIF_SEEDS.length}`));
-        closure.push(await runArm({ ...base, seed, closedEdges: [...inputs.closed], speedFactor: inputs.wetSpeedFactor }, status, `Closure run ${i + 1} of ${WHATIF_SEEDS.length}`));
+        const stress = { ...base, seed, closedEdges: [...inputs.closed], speedFactor: inputs.wetSpeedFactor };
+        closure.push(await runArm(stress, status, `Closure run ${i + 1} of ${WHATIF_SEEDS.length}`));
+        if (program === "coordinated" || program === "fixed") {
+          alternate.push(await runArm({ ...stress, program }, status, `${program} signals · run ${i + 1} of ${WHATIF_SEEDS.length}`));
+        }
       }
       const info = new Map(ndw.stations.map((s) => [s.edge, { label: corridorOf(s.name, "", s.cls === 0), measuredVehH: measured.get(s.edge) ?? null }]));
       renderWhatIf(compareWhatIf(baseline, closure, meta.districts.map((d) => d.name), info, { closed: inputs.closed }), inputs, clockMin, freshTraffic?.t ?? null);
+      if (alternate.length) {
+        const trial = compareWhatIf(closure, alternate, meta.districts.map(d => d.name), info, {closed: inputs.closed});
+        const heading = document.createElement("h3");
+        heading.textContent = `During the same closure · actuated vs ${program} signals`;
+        const note = document.createElement("p");
+        note.className = "minor";
+        note.textContent = "Road closures, weather, seeds and warmup stay fixed. Noise is the spread across the actuated runs. This is a model comparison only.";
+        const change = (label: string, c: Change) =>
+          [label, format(c.baseline), format(c.closure), format(c.change), "±" + format(c.noise), beyondNoise(c) ? "Yes" : "Within noise"];
+        $("#whatif-results").append(heading, note, table([
+          {text:"Network"}, {text:"Actuated",numeric:true}, {text:program,numeric:true}, {text:"Change",numeric:true},
+          {text:"Noise",numeric:true}, {text:"Beyond noise"}
+        ], [
+          change("Mean car speed (km/h)", trial.speedKmh), change("Mean wait (s)", trial.waitSec),
+          change("Trips per minute", trial.throughputMin), change("Cars standing still", trial.queued)
+        ]));
+      }
       status.textContent = "Simulation complete. Read the changes against the noise column before drawing conclusions.";
     } catch (error) { status.textContent = `Simulation could not finish: ${error instanceof Error ? error.message : "unknown error"}`; }
     finally { button.disabled = false; }

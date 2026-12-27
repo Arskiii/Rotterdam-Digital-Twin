@@ -32,6 +32,7 @@ export interface LiveSnapshot {
      * moving between fixes on the timetable's own arithmetic.
      */
     plan?: Record<string, [number, number, number][]>;
+    details?: Record<string, { destination: string; delay: number | null }>;
   };
   departures?: {
     t: string;
@@ -177,6 +178,8 @@ export function admitSnapshot(raw: unknown, current: LiveSnapshot | null, now = 
         typeof incident.name === "string" && Number.isFinite(incident.kind)))) return "invalid";
   if (snap.vehicles !== undefined && (!record(snap.vehicles) || !validTime(snap.vehicles.t) ||
       !Array.isArray(snap.vehicles.v) || snap.vehicles.v.length > 10_000 ||
+      (snap.vehicles.details !== undefined && (!record(snap.vehicles.details) ||
+        !Object.values(snap.vehicles.details).every(d => record(d) && typeof d.destination === "string" && finiteOrNull(d.delay)))) ||
       !snap.vehicles.v.every((row) => Array.isArray(row) && row.length === (snap.v < 2 ? 5 : 9) &&
         row.slice(0, 3).every(Number.isFinite) && typeof (snap.v < 2 ? row[4] : row[3]) === "string") ||
       (snap.vehicles.plan !== undefined && (!record(snap.vehicles.plan) ||
