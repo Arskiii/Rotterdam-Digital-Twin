@@ -376,17 +376,20 @@ const buildingMat = new THREE.ShaderMaterial({
       col *= 0.66 + 0.34 * clamp(vW.y / 8.0, 0.0, 1.0);  // grounded AO
       col *= uAmbient;
       if(uCityDay>=0.0) {
-        vec2 block=floor(vW.xz/19.0);
+        // Roof shells are double-sided and can use either winding.
+        float roof=abs(N.y);
+        vec2 block=floor(vW.xz/128.)+floor(N.xz*12.);
         float variation=fract(sin(dot(block,vec2(23.71,34.41)))*4375.41);
         vec3 stone=mix(vec3(.47,.53,.57),vec3(.78,.68,.54),variation);
-        float light=.60+side*.27+back*.09+top*.46;
+        float light=.60+side*.27+back*.09+roof*.40;
+        if(roof>.25)stone=mix(stone,vec3(.39,.45,.48),.85);
         vec3 sky=mix(vec3(.12,.17,.24),stone,uCityDay)*light;
         float windowX=abs(N.x)>abs(N.z)?vW.z:vW.x;
         vec2 uv=vec2(windowX/3.5,vW.y/3.4);
         float lit=fract(sin(dot(floor(uv),vec2(14.31,73.41)))*4890.22);
-        if(top<.25 && vW.y>2.0 && vFogDepth<1900.0 && fract(uv.x)>.27 && fract(uv.y)>.39) {
+        if(roof<.18 && vW.y>2.0 && vFogDepth<1900.0 && fract(uv.x)>.27 && fract(uv.y)>.39) {
           vec3 pane=mix(vec3(.065,.105,.15),vec3(.21,.36,.43),uCityDay);
-          if(lit>.64)pane=mix(pane,vec3(1.,.79,.44),1.0-uCityDay);
+          if(lit>.72)pane=mix(pane,vec3(1.,.79,.44),1.0-uCityDay);
           sky=mix(sky,pane,1.0-smoothstep(600.,1900.,vFogDepth));
         }
         col=sky*(.68+.32*smoothstep(0.,13.,vW.y));

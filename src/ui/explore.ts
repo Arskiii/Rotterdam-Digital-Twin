@@ -61,7 +61,7 @@ const markup = `
     <p>NDW means in km/h beside mapped limits. Cars and queues are simulated.</p>
     <h3>Bridge review</h3>
     <select id="bridge-focus" aria-label="Bridge to review"></select>
-    <p></p><div id="bridge-chart"></div>
+    <p id="bridge-caption"></p><div id="bridge-chart"></div>
     <input type="range" min="0" max="5" id="bridge-time" aria-label="Prior 30 minutes at the nearest sensor">
     <p id="bridge-value"></p>
     <div class="ex-row"><button id="bridge-zoom">Locate</button><button id="bridge-compare" class="ex-primary">Test closure ↗</button></div>
@@ -270,6 +270,9 @@ export class Explorer {
         this.roads.readings.length +
         " stations below 75% of limit."
       : "Switch to Live for measurements.";
+    for (const id of ["bridge-caption", "bridge-chart", "bridge-time", "bridge-value"]) {
+      this.get(id).hidden = !live;
+    }
     if (this.tab === "traffic" && live) this.bridge.refresh();
     this.get("bridge-focus").disabled =
       this.get("bridge-zoom").disabled =

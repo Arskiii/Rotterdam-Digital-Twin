@@ -11,6 +11,7 @@ const clock = new Intl.DateTimeFormat("en-GB", {
 export class BridgeReview {
   private select: HTMLSelectElement;
   private chart: HTMLElement;
+  private caption: HTMLElement;
   private slider: HTMLInputElement;
   private result: HTMLElement;
   private key = "";
@@ -24,6 +25,7 @@ export class BridgeReview {
   ) {
     this.select = panel.querySelector("#bridge-focus")!;
     this.chart = panel.querySelector("#bridge-chart")!;
+    this.caption = panel.querySelector("#bridge-caption")!;
     this.slider = panel.querySelector("#bridge-time")!;
     this.result = panel.querySelector("#bridge-value")!;
     this.slider.oninput = () => this.paint();
@@ -44,24 +46,20 @@ export class BridgeReview {
   }
   refresh() {
     const bridges = this.app.live?.bridges ?? [];
-    const key = [
+    const cacheKey = () => [
       ...bridges.map((b) => b.name),
       this.select.value,
       this.app.live?.traffic?.t,
+      this.traffic.readings.length,
       Math.floor(Date.now() / 300000),
     ].join("|");
-    if (key === this.key) return;
+    if (cacheKey() === this.key) return;
     const prior = this.selected();
     const isNew = !this.key;
     this.select.replaceChildren(new Option("Erasmusbrug · hypothetical", ""));
     for (const b of bridges) this.select.add(new Option(b.name + " · open", b.name));
     this.select.value = prior?.name ?? (isNew ? bridges[0]?.name : undefined) ?? "";
-    this.key = [
-      ...bridges.map((b) => b.name),
-      this.select.value,
-      this.app.live?.traffic?.t,
-      Math.floor(Date.now() / 300000),
-    ].join("|");
+    this.key = cacheKey();
     const b = this.selected() ?? fallback;
     const dist = (r: Traffic["readings"][number]) => Math.hypot(r.x - b.x, r.z + b.y);
     const closest = [...this.traffic.readings].sort((a, b) => dist(a) - dist(b))[0];
@@ -69,7 +67,7 @@ export class BridgeReview {
     this.result.textContent = "";
     this.chart.replaceChildren();
     this.slider.disabled = true;
-    const caption = this.chart.previousElementSibling!;
+    const caption = this.caption;
     const stations = this.app.data.ndw?.stations;
     if (!stations || !closest || dist(closest) > 2000) {
       caption.textContent = "No reporting speed sensor within 2 km.";
