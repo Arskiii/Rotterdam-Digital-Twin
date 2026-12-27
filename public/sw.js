@@ -69,7 +69,7 @@ self.addEventListener("fetch", (event) => {
   // fresh-data/build-watcher requests otherwise bypass this cache completely.
   if (request.mode !== "navigate" && ["no-store", "no-cache", "reload"].includes(request.cache)) return;
   const name = path.startsWith("data/") ? DATA_CACHE : APP_CACHE;
-  const immutableCity = /^data\/(?:[\w-]+\.bin|meta\.json|roofs\/(?:index\.json|[\w-]+\.bin))$/.test(path)
+  const immutableCity = /^data\/(?:[\w-]+\.bin|meta\.json|service-paths\.json|roofs\/(?:index\.json|[\w-]+\.bin))$/.test(path)
     && /^[a-f0-9]{64}$/.test(url.searchParams.get("v") ?? "");
   const immutable = request.mode !== "navigate" && (path.startsWith("assets/") || immutableCity);
   const writes = [];

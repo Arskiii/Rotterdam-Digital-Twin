@@ -254,7 +254,7 @@ async function fetchSituations(signal) {
 }
 
 // ---------------- 3. transit vehicle positions (OVapi GTFS-RT) ----------------
-function* pbFields(b, start = 0, end = b.length) {
+export function* pbFields(b, start = 0, end = b.length) {
   let p = start;
   while (p < end) {
     let shift = 0n, key = 0n;
@@ -287,7 +287,7 @@ function vehicleId(buf, off, len) {
 }
 
 /** StopTimeEvent → { delay, time } (both optional in the spec). */
-function stopTimeEvent(buf, off, len) {
+export function stopTimeEvent(buf, off, len) {
   let delay = null;
   let time = null;
   for (const a of pbFields(buf, off, off + len)) {
@@ -555,6 +555,7 @@ async function fetchDepartures(atSec = Math.floor(Date.now() / 1000), onlyTrips 
   const stations = new Map();
   /** tripId → [[x, y, secondsFromSnapshot], …] — where this trip is due next */
   const plans = {};
+  const details = {};
   const stationOf = (gtfsStopId) => {
     const s = stopTable[gtfsStopId];
     if (!s) return null;
@@ -624,7 +625,10 @@ async function fetchDepartures(atSec = Math.floor(Date.now() / 1000), onlyTrips 
           if (wp.length >= PLAN_STOPS) break;
           wp.push(call);
         }
-        if (wp.length) plans[trip.id] = prevCall ? [prevCall, ...wp] : wp;
+        if (wp.length) {
+          plans[trip.id] = prevCall ? [prevCall, ...wp] : wp;
+          details[trip.id] = { destination: dest, delay: rt?.live ? shift : null };
+        }
       }
 
       // Buses get a path but never a board row: RET runs 80 bus routes to 17
@@ -671,7 +675,7 @@ async function fetchDepartures(atSec = Math.floor(Date.now() / 1000), onlyTrips 
   if (offMap) console.log(`    ${offMap} board stations dropped as outside the drawn map`);
   // planT, not t: the waypoint offsets are counted from the instant the
   // timetable was walked, and the walk itself takes a second or two
-  return { t: new Date().toISOString(), planT: nowSec, stops, dep, liveTrips, plans };
+  return { t: new Date().toISOString(), planT: nowSec, stops, dep, liveTrips, plans, details };
 }
 
 // ---------------- 4. Maas water level (Rijkswaterstaat, Boerengat gauge) ----------------
@@ -823,12 +827,13 @@ export async function collectLiveSnapshot({ signal, sources, transit, log = cons
       const value = await fn();
       if (key === "situations") Object.assign(out, value);
       else if (key === "departures") {
-        const { plans, planT, ...rest } = value;
+        const { plans, planT, details, ...rest } = value;
         out.departures = rest;
         if (out.vehicles) {
           const shift = planT - Math.round(Date.parse(out.vehicles.t) / 1000);
           if (shift) for (const points of Object.values(plans)) for (const point of points) point[2] += shift;
           out.vehicles.plan = plans;
+          if (details) out.vehicles.details = details;
         }
       } else out[key] = value;
       ok++;
