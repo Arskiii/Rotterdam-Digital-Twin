@@ -133,7 +133,43 @@ function hourPath(tier: "c" | "f", at: Date): string {
   return `${tier}/${at.getUTCFullYear()}/${pad(at.getUTCMonth() + 1)}/${pad(at.getUTCDate())}/${pad(at.getUTCHours())}.bin`;
 }
 
+/** Station speed from each five-minute RTAF record. Missing measurements stay absent. */
+export function fineSpeeds(buf: ArrayBuffer, count: number, index: number, hour: number) {
+  const values = new Map<number, number>();
+  if (buf.byteLength < 14 || index < 0 || index >= count) return values;
+  const dv = new DataView(buf);
+  if (dv.getUint32(0) !== 0x52544146 || dv.getUint16(4, true) !== 2 ||
+      dv.getUint32(6, true) * 1000 !== hour || dv.getUint16(10, true) !== count) return values;
+  const size = 1 + count * 3;
+  const rows = dv.getUint16(12, true);
+  if (rows > 12 || buf.byteLength !== 14 + rows * size) return values;
+  for (let i = 0; i < rows; i++) {
+    const p = 14 + size * i;
+    const min = dv.getUint8(p), speed = dv.getUint8(p + 3 + index * 3);
+    if (min < 60 && min % 5 === 0 && speed !== 255) values.set(hour + min * 60000, speed);
+  }
+  return values;
+}
+
 export class ArchiveReader {
+  async recentSpeeds(index: number, count: number, now = Date.now()) {
+    const end = Math.floor(now / 300000) * 300000;
+    const times = Array.from({length: 6}, (_, i) => end - (6 - i) * 300000);
+    const hours = new Set(times.map(t => Math.floor(t / 3600000) * 3600000));
+    const values = new Map<number, number>();
+    await Promise.all([...hours].map(async hour => {
+      const path = hourPath("f", new Date(hour));
+      const base = await this.resolveBase(path);
+      if (!base) return;
+      try {
+        const res = await fetch(`${base}/${path}`, {cache: "no-cache", signal: AbortSignal.timeout(6000)});
+        if (!res.ok) return;
+        for (const [t, speed] of fineSpeeds(await res.arrayBuffer(), count, index, hour)) values.set(t, speed);
+      } catch { /* Leave unavailable slots blank. */ }
+    }));
+    return times.map(t => ({t, speed: values.get(t) ?? null}));
+  }
+
   /** hour key → records, or null when that hour was never archived */
   private hours = new Map<string, ArchiveRecord[] | null>();
   private hourLoadedAt = new Map<string, number>();

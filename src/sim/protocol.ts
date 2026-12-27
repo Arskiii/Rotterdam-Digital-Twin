@@ -59,7 +59,7 @@ export interface ScenarioMsg {
 
 export interface NdwMsg {
   type: "ndw";
-  stations: { edge: number; flow: number }[]; // real veh/h per matched edge
+  stations: { edge: number; flow: number; speed?: number; sites?: number }[]; // real veh/h per matched edge
   todMin: number; // time of day of the capture (minutes, NL time)
   live?: boolean; // refresh from the live feed (subdued announcement)
 }

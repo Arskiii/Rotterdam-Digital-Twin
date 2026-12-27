@@ -133,13 +133,13 @@ export class App {
   /** the operator's congestion-flux choice, remembered across mode switches */
   private simCongestion = false;
   private historyBar!: HTMLElement;
-  private archive = new ArchiveReader();
+  readonly archive = new ArchiveReader();
   private historyRecords: ArchiveRecord[] = [];
   private historyWindowEnd = Date.now();
   private historyHours = 24;
   private historyIdx = 0;
   private historyLoading = false;
-  private live: import("../data/live").LiveSnapshot | null = null;
+  live: import("../data/live").LiveSnapshot | null = null;
   private get liveFresh() { return liveTimeFresh(this.live?.t); }
   private activityKind = 0;
   // signal-program trial (A/B/C experiment)
@@ -586,7 +586,7 @@ export class App {
     if (this.page === "intelligence" || this.page === "lab") return;
     const t = e.target as HTMLElement | null;
     const typing =
-      !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+      !!t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable);
 
     if (e.key === "Escape") {
       if (this.ui.searchPop.classList.contains("open")) this.setSearchOpen(false);
@@ -697,7 +697,7 @@ export class App {
     if (liveLayer?.group.visible) {
       for (const v of liveLayer.vehicles) {
         if (!LiveTransitLayer.PICKABLE.has(v.kind)) continue;
-        if (!this.scene.project(v.x, 2, v.z, this.tmpPt)) continue;
+        if (!this.scene.project(v.x, v.elevation+2, v.z, this.tmpPt)) continue;
         const d = (this.tmpPt.x - cx) ** 2 + (this.tmpPt.y - cy) ** 2;
         if (d < liveD2) liveD2 = d;
       }
@@ -767,11 +767,11 @@ export class App {
       for (let i = 0; i < lt.vehicles.length; i++) {
         const v = lt.vehicles[i];
         if (!LiveTransitLayer.PICKABLE.has(v.kind)) continue; // carries a line
-        if (!this.scene.project(v.x, 2, v.z, this.tmpPt)) continue;
+        if (!this.scene.project(v.x, v.elevation+2, v.z, this.tmpPt)) continue;
         const d = (this.tmpPt.x - cx) ** 2 + (this.tmpPt.y - cy) ** 2;
         if (d <= bd) {
           bd = d;
-          best = { kind: "liveTransit", id: i, key: v.key, label: `${v.label} · LIVE` };
+          best = { kind: "liveTransit", id: i, key: v.key, label: v.label };
         }
       }
     }
@@ -963,7 +963,7 @@ export class App {
     const rows = dep.dep[key] ?? [];
     // the snapshot fixed these countdowns at capture time, so age them
     const drift = Math.max(0, (Date.now() - Date.parse(dep.t)) / 1000);
-    const KIND = ["TRAM", "METRO", "BUS", "TRAIN"];
+    const KIND = ["TRAM", "METRO", "BUS", "TRAIN", "FERRY"];
 
     const body = !this.liveFresh
       ? `<div class="bd-stale">FEED STALE — ARRIVAL TIMES WITHHELD</div>`
@@ -984,10 +984,11 @@ export class App {
                     : late < 0
                       ? `<span class="bd-early">${late}'</span>`
                       : `<span class="bd-ontime">ON TIME</span>`;
+              const ride=this.layers.fixesLayer?.vehicles.some(v=>!v.extra && v.tripId===r[6]);
               return `<div class="bd-row">
                 <span class="bd-line k${kind}">${escapeHtml(String(line).toUpperCase())}</span>
                 <span class="bd-kind">${KIND[kind] ?? ""}</span>
-                <span class="bd-dest">${escapeHtml(dest || "—")}</span>
+                ${ride ? `<button class="bd-dest board-ride" data-trip="${escapeHtml(r[6])}" title="Follow this departure">↗ ${escapeHtml(dest || line)}</button>` : `<span class="bd-dest">${escapeHtml(dest || "—")}</span>`}
                 <span class="bd-when">${when}</span>
                 ${delayTxt}
               </div>`;
@@ -1004,6 +1005,12 @@ export class App {
       </div>
       <div class="bd-rows">${body}</div>
       <div class="bd-foot">RET · OVAPI GTFS-RT + TIMETABLE · SNAPSHOT ${Math.round(drift)}S AGO</div>`;
+    this.boardCard.querySelectorAll<HTMLButtonElement>(".board-ride").forEach(button=>{
+      button.onclick=()=>{
+        const v=this.layers.fixesLayer?.vehicles.find(v=>v.tripId===button.dataset.trip && !v.extra);
+        if(v)this.followLive(v.key);
+      };
+    });
     this.boardCard.classList.add("open");
   }
 
@@ -1054,8 +1061,31 @@ export class App {
     this.trail.geometry.setDrawRange(0, 0);
   }
 
-  /** Position/speed of the tracked entity in world coords, or null if gone. */
-  private trackState(): { x: number; z: number; speed: number } | null {
+  followSim(id: number) {
+    const v = this.layers.transit.vehicleInfo(id);
+    if (!v || this.mode !== "sim") return;
+    this.releaseTrack("SWITCHED SERVICE");
+    this.dismissUnitCard();
+    this.setBox("transit", true);
+    this.track = {kind: "transit", id, label: v.label, missFrames: 0};
+    this.ui.trackChip.classList.add("on");
+    this.scene.flyTo(new THREE.Vector3(v.x, 0, v.z), 320, 600);
+  }
+
+  followLive(key:string) {
+    const layer=this.layers.fixesLayer;
+    const v=layer?.vehicles.find(v=>v.key===key);
+    if(!v || !layer || this.mode!=="live")return;
+    this.releaseTrack("SWITCHED SERVICE");
+    this.closeBoard();
+    this.dismissUnitCard();
+    this.setBox("fixes",true);
+    this.track={kind:"liveTransit",id:layer.vehicles.indexOf(v),label:v.label,key,missFrames:0};
+    this.ui.trackChip.classList.add("on");
+    this.scene.flyTo(new THREE.Vector3(v.x,Math.max(0,v.elevation),v.z),320,600);
+  }
+
+  trackState(): { x: number; z: number; speed: number } | null {
     const tr = this.track;
     if (!tr) return null;
     if (tr.kind === "transit") {
@@ -1067,7 +1097,7 @@ export class App {
       // trip identity — an index would silently start following a different
       // service the moment the fleet list reshuffles
       const cur = this.layers.fixesLayer?.vehicles.find((v) => v.key === tr.key);
-      return cur ? { x: cur.x, z: cur.z, speed: 0 } : null;
+      return cur ? { x: cur.x, z: cur.z, speed: cur.speed } : null;
     }
     const f = this.lastFrame;
     if (!f) return null;
@@ -1189,6 +1219,7 @@ export class App {
   private applyMode(m: MapMode, persist = false) {
     m = normalizePlatformRoute({ page: this.page, mode: m }, this.simAvailable && !App.PHONE).mode;
     const prevMode = this.mode;
+    if(prevMode!==m)this.releaseTrack("MODE CHANGED");
     if (prevMode === "sim" && m !== "sim" && this.trial) this.cancelTrial();
     this.mode = m;
     this.ui.modeBtns.forEach((b) => {
@@ -1655,7 +1686,7 @@ export class App {
   }
 
   /** Flip a layer checkbox and apply it, keeping the UI honest about state. */
-  private setBox(layer: string, on: boolean) {
+  setBox(layer: string, on: boolean) {
     const box = this.ui.layerBoxes.find((b) => b.dataset.layer === layer);
     if (!box) return;
     if (box.checked !== on) {
@@ -1820,7 +1851,7 @@ export class App {
     const v = this.layers.vehicles;
     const cars = v.cars.mesh.count + v.trucks.mesh.count;
     const people = v.peds.mesh.count;
-    const transit = this.layers.fixesLayer?.vehicles.length ?? 0;
+    const transit = this.layers.fixesLayer?.vehicles.filter(v=>!v.extra).length ?? 0;
     el.textContent = `${fmtInt(cars)} CARS · ${fmtInt(people)} PEOPLE · MODELLED${this.simReady ? "" : " PREVIEW"} | ${transit ? `${transit} TRANSIT · LIVE` : "TRANSIT UNAVAILABLE"}`;
   }
 
@@ -1894,6 +1925,7 @@ export class App {
       else if (this.unitCardArmed && dist > far) this.dismissUnitCard();
     }
 
+    this.trail.visible=!document.body.hasAttribute("data-riding");
     // camera lock on tracked target
     if (this.track && this.page === "map") {
       const st = this.trackState();
@@ -1922,16 +1954,11 @@ export class App {
             : cur.plan
               ? cur.speed < 0.5 ? "AT PLATFORM" : `${(cur.speed * 3.6).toFixed(0)} KM/H SCHED`
               : cur.berthed ? "AT PLATFORM" : "IN TRANSIT";
-          // A phone fits about three fields. Rather than ellipsing the end —
-          // which eats the fix age, the one number that says whether any of
-          // this is current — the label drops what it can spare: the word
-          // TRACKING (the pulsing dot and the RELEASE button already say it),
-          // "· LIVE" (a fix age in seconds says it better), the SCHED
-          // qualifier, and the district.
-          const speed = cur?.plan && cur.speed >= 0.5 ? `${(cur.speed * 3.6).toFixed(0)} KM/H` : null;
-          this.ui.trackLabel.textContent = App.PHONE
-            ? `${cur?.label ?? this.track.label} · ${speed ?? state} · ${age}`
-            : `TRACKING ${cur?.label ?? this.track.label} · ${state} · ${age} · ${zone}`;
+          const source=cur?.kind===3?"TIMING ESTIMATE":cur?.kind===5?"ADS-B":cur?.kind===6?"AIS":cur?.plan?(cur.path?"ROUTE EST.":"TIMETABLE EST."):"POSITION";
+          const delay=cur?.delay==null?"":` · ${cur.delay>0?"+":""}${Math.round(cur.delay/60)} MIN`;
+          const ageText=cur?.extra?`UPDATE ${fmtAge(cur.fixAge)} AGO`:age;
+          this.ui.trackLabel.textContent = `${cur?.label??this.track.label}${cur?.destination?" → "+cur.destination:""} · ${source} · ${ageText}`+
+            (App.PHONE?"":`${delay} · ${cur?.extra?zone:state}`);
         } else {
           const kmh = `${(st.speed * 3.6).toFixed(0)} KM/H`;
           this.ui.trackLabel.textContent = App.PHONE

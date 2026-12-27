@@ -3,6 +3,7 @@
 // kinematics on the main thread (no interaction with road traffic).
 
 import * as THREE from "three";
+import { pathOf, PathIndex, samplePath, type Call, type Leg, type Path } from "./paths";
 import type { TransitRoute } from "../data/loader";
 import { LIVE_STALE_MIN, type LiveVehicle } from "../data/live";
 
@@ -38,6 +39,7 @@ export class TransitLayer {
   tramVehIdx: number[] = []; // instance index → vehicles[] index (picking)
   metroVehIdx: number[] = [];
   serviceLevel = 1; // fraction of the fleet in service (night thinning)
+  readonly paths: Path[] = [];
   private cum: Float32Array[] = [];
   private time = 0;
   private dummy = new THREE.Object3D();
@@ -70,6 +72,7 @@ export class TransitLayer {
           Math.hypot(r.pts[i * 2] - r.pts[(i - 1) * 2], r.pts[i * 2 + 1] - r.pts[(i - 1) * 2 + 1]);
       }
       this.cum.push(cum);
+      this.paths.push(pathOf(r));
       const len = cum[n - 1];
       const count = Math.max(1, Math.min(9, Math.round(len / SPACING[r.kind])));
       // deterministic per-route phase so near-identical relation variants
@@ -225,7 +228,7 @@ export class TransitLayer {
       const hl = Math.hypot(p.hx, p.hy) || 1;
       veh.dx = p.hx / hl;
       veh.dz = -p.hy / hl;
-      this.dummy.position.set(p.x, 0.55, p.z);
+      this.dummy.position.set(p.x, 0.55 + samplePath(this.paths[veh.route],veh.s).elevation, p.z);
       this.dummy.rotation.set(0, Math.atan2(p.hy, p.hx), 0);
       this.dummy.updateMatrix();
       const dim = p.tunnel ? 0.3 : 1;
@@ -252,13 +255,11 @@ export class TransitLayer {
   }
 
   /** Current world position of a vehicle (for camera tracking). */
-  /** Kinds that carry enough identity to be worth following. */
-  static readonly PICKABLE = new Set([0, 1, 4]); // tram, metro, ferry
-
   vehicleInfo(index: number): { x: number; z: number; speed: number; label: string } | null {
     const veh = this.vehicles[index];
     if (!veh) return null;
     const r = this.routes[veh.route];
+    if (index % 20 >= this.serviceLevel * 20) return null;
     const p = this.sample(r, this.cum[veh.route], veh.s, { seg: veh.seg });
     return {
       x: p.x,
@@ -270,19 +271,19 @@ export class TransitLayer {
 }
 
 // ---------------- live transit (OVapi GTFS-RT) ----------------
-// Where the real trams, metros, buses and trains actually are, with the
-// identity that makes one answerable: line, trip, destination, and how old the
-// position fix is. The simulated fleet above animates the city; this layer is
-// the city.
+// Reported vehicle identities with estimates along their scheduled routes.
+// Independent aircraft and ship reports carry their own expiry clocks.
 
 const FIX_COLORS: [number, number, number][] = [
   [95, 216, 141], // 0 tram
   [235, 96, 84], // 1 metro
   [235, 186, 92], // 2 bus
   [238, 238, 238], // 3 train
-  [96, 190, 235], // 4 ferry — the Waterbus, on the water
+  [96, 190, 235], // 4 ferry
+  [195, 164, 255], // aircraft
+  [43, 220, 199], // AIS
 ];
-const KIND_LABEL = ["TRAM", "METRO", "BUS", "TRAIN", "FERRY"];
+const KIND_LABEL = ["TRAM", "METRO", "BUS", "TRAIN", "FERRY", "FLIGHT", "SHIP"];
 
 /**
  * How far past its snapshot the projection may run, in seconds.
@@ -299,7 +300,20 @@ const MAX_PROJECT_S = LIVE_STALE_MIN * 60;
 const EASE_S = 1.5;
 
 /** One live vehicle, tracked across snapshots so it can be followed. */
+export interface Extra {
+  id:string; line:string; kind:3|5|6; t:number; delay:number|null;
+  plan?:Call[]; x:number; y:number; speed:number; altitude:number; course:number|null;
+}
 export interface LiveVeh {
+  elevation:number;
+  path?:Path;
+  s:number;
+  legs:(Leg|null)[];
+  correction?: {path:Path; metres:number};
+  delay:number|null;
+  destination:string;
+  extra?:Extra;
+
   key: string;
   kind: number;
   line: string;
@@ -334,8 +348,12 @@ export class LiveTransitLayer {
   group = new THREE.Group();
   trams: THREE.InstancedMesh;
   metros: THREE.InstancedMesh;
-  road: THREE.Points; // buses and trains stay as markers
+  road: THREE.Points; // low-detail overview markers
   vehicles: LiveVeh[] = [];
+  private core:LiveVeh[]=[];
+  private extras:LiveVeh[]=[];
+  delayColors=false;
+  private index:PathIndex;
   /** instance index → vehicles[] index, for picking */
   tramIdx: number[] = [];
   metroIdx: number[] = [];
@@ -343,14 +361,15 @@ export class LiveTransitLayer {
   /** epoch ms the current snapshot's clock is anchored to */
   private t0 = Date.now();
   private lastFrame = performance.now();
-  private cap = 400;
+  private cap = 1600;
   private pos: Float32Array;
   private col: Uint8Array;
   private roadCount = 0;
   private dummy = new THREE.Object3D();
   private color = new THREE.Color();
 
-  constructor() {
+  constructor(routes:TransitRoute[]=[]) {
+    this.index=new PathIndex(routes);
     const mk = (w: number, h: number, d: number, cap: number) => {
       const geo = new THREE.BoxGeometry(w, h, d);
       geo.translate(0, h / 2 + 0.5, 0);
@@ -412,9 +431,8 @@ export class LiveTransitLayer {
    *
    * A vehicle is identified by its trip (plus fleet number when the operator
    * publishes one), so it survives across snapshots and its heading can be
-   * derived from where it actually moved. OVapi publishes no bearing for rail
-   * — inventing one would be a fabricated measurement, so the direction shown
-   * is only ever the direction the vehicle was observed to travel.
+   * derived from fixes if there is no plan. For matched trips the heading
+   * is the tangent of the route, not a measured bearing.
    *
    * `plans` carries each trip's calls at their scheduled times, shifted by any
    * delay the operator reports for it; `snapshotMs` is the instant those times
@@ -424,7 +442,8 @@ export class LiveTransitLayer {
   set(
     vehicles: LiveVehicle[],
     plans?: Record<string, [number, number, number][]>,
-    snapshotMs?: number
+    snapshotMs?: number,
+    details:Record<string,{destination:string;delay:number|null}>={}
   ) {
     // A snapshot dated in the future (a skewed clock on either end) would
     // project everything backwards, so it is treated as "now".
@@ -439,11 +458,13 @@ export class LiveTransitLayer {
       seen.add(key);
       const plan = (tripId && plans?.[tripId]) || null;
       let veh = this.byKey.get(key);
+      const legs=this.match(kind,line,plan);
+      const delay=details[tripId]?.delay??null, destination=details[tripId]?.destination??"";
       if (!veh) {
         veh = {
           key, kind, line, tripId, seq, berthed: !!berthed, fixAge,
           fx: x, fz: -y, tx: x, tz: -y, x, z: -y, hx: 1, hz: 0,
-          plan, speed: 0, label: "",
+          plan, speed: 0, label: "", legs,delay,destination,elevation:0,s:0,
         };
         this.byKey.set(key, veh);
         // a new vehicle appears where it is projected to be, not where it was
@@ -469,41 +490,72 @@ export class LiveTransitLayer {
         veh.berthed = !!berthed;
         veh.fixAge = fixAge;
         veh.plan = plan;
-        // the refreshed schedule carries whatever delay the operator has since
-        // reported; update() eases the drawn position onto it over about a
-        // second and a half rather than snapping
+        Object.assign(veh,{legs,delay,destination});
+        // Ease timetable corrections along the track, not across the chord.
+        const oldPath=veh.path, oldS=veh.s;
         this.project(veh, tNow);
+        veh.correction=oldPath&&oldPath===veh.path&&Math.abs(oldS-veh.s)<300
+          ? {path:oldPath,metres:oldS-veh.s} : undefined;
       }
       veh.label = `${KIND_LABEL[kind] ?? "TRANSIT"} ${String(line || "").toUpperCase()}`;
       next.push(veh);
     }
     for (const key of this.byKey.keys()) if (!seen.has(key)) this.byKey.delete(key);
-    this.vehicles = next;
+    this.core = next;
+    this.vehicles = next.slice();
   }
 
-  /**
-   * Where a vehicle is right now, according to the schedule it is running.
-   *
-   * The path is a polyline through time: the call the trip has already made,
-   * then each call still ahead of it, each at the time the timetable says —
-   * offset by the delay the operator reports for that trip, and by nothing
-   * else. Walking it by wall clock drives the vehicle at exactly the pace its
-   * own timetable sets. A service nobody reports as late runs on time.
-   *
-   * The last position fix is deliberately not an anchor here. It is at least a
-   * minute old, published at stop granularity, and reconciling it would mean
-   * making an on-time metro crawl or sprint to reach a measurement the
-   * schedule does not support — lateness invented from a stale coordinate.
-   * The fix positions vehicles with no timetable, and its age is reported on
-   * the tracking chip so nobody mistakes a projection for a sighting.
-   *
-   * Before the first call it waits at its origin; past the last known call it
-   * stops. Nothing is published about where it goes next, and coasting on a
-   * guess is how a display starts lying.
-   */
+  private match(kind:number,line:string,plan:Call[]|null) {
+    return plan?.slice(1).map((b,i)=>this.index.leg(kind,line,plan[i],b))??[];
+  }
+
+  get railTunnels(){return this.index.railTunnels;}
+
+  supplement(rows:unknown){
+    this.index.supplement(rows);
+    for(const v of [...this.core,...this.extras]) v.legs=this.match(v.kind,v.line,v.plan);
+  }
+
+  setExtras(rows:Extra[]){
+    this.extras=rows.map(e=>{
+      const plan=e.plan??null;
+      return {
+        ...e,extra:e,key:"external:"+e.kind+":"+e.id,tripId:e.id,seq:0,berthed:false,fixAge:0,
+        x:e.x,z:-e.y,fx:e.x,fz:-e.y,tx:e.x,tz:-e.y,hx:1,hz:0,elevation:e.altitude,
+        label:KIND_LABEL[e.kind]+" "+e.line,s:0,legs:this.match(e.kind,e.line,plan),plan,destination:"",
+      };
+    });
+  }
+
+  private external(v:LiveVeh,now:number) {
+    const e=v.extra!;
+    const dt=(now-e.t)/1000;
+    if (dt < -30 || dt > (v.kind===5?90:300))return false;
+    v.fixAge=Math.max(0,dt);
+    if(v.kind===3){
+      const seconds=now/1000;
+      const plan=v.plan!;
+      if(!plan.length || seconds<plan[0][2] || seconds>plan[plan.length-1][2])return false;
+      this.project(v,seconds);
+      // A timing update with no matching railway is not a map position.
+      if (!v.path && v.speed>0) return false;
+    } else {
+      const a=(e.course??0)*Math.PI/180;
+      v.hx=Math.sin(a);v.hz=-Math.cos(a);
+      const d=e.course===null?0:e.speed*Math.min(Math.max(0,dt),e.kind===5?15:30);
+      v.tx=v.fx+v.hx*d; v.tz=v.fz+v.hz*d;
+    }
+    v.x=v.tx; v.z=v.tz;
+    return Math.abs(v.x)<10500 && Math.abs(v.z)<10500;
+  }
+
+  // Keep the service clock, including reported delays. Advance by distance
+  // along a matched, directed shape. Unmatched legs retain the legacy estimate.
   private project(v: LiveVeh, tNow: number) {
+    v.path=undefined;
+    v.elevation=0;
     const plan = v.plan;
-    if (!plan || !plan.length || tNow > MAX_PROJECT_S) {
+    if (!plan || !plan.length || (!v.extra && tNow > MAX_PROJECT_S)) {
       v.tx = v.fx;
       v.tz = v.fz;
       v.speed = 0;
@@ -519,6 +571,22 @@ export class LiveTransitLayer {
       if (tNow < bt) {
         const span = bt - at;
         const f = span > 0.5 ? Math.min(1, Math.max(0, (tNow - at) / span)) : 1;
+        let leg=v.legs[i-1];
+        // At station dwell, align with the following or arriving rail segment
+        // instead of rotating to zero bearing or surfacing from a tunnel.
+        if(!leg && ax===bx && az===bz) {
+          const next=v.legs[i],prev=v.legs[i-2];
+          if(next)leg={...next,end:next.start};
+          else if(prev)leg={...prev,start:prev.end};
+        }
+        if(leg){
+          v.path=leg.path;
+          v.s=leg.start+(leg.end-leg.start)*f;
+          const p=samplePath(leg.path,v.s);
+          v.tx=p.x;v.tz=p.z;v.hx=p.hx;v.hz=p.hz;v.elevation=p.elevation;
+          v.speed=span>.5&&tNow>at?(leg.end-leg.start)/span:0;
+          return;
+        }
         const dx = bx - ax;
         const dz = bz - az;
         v.tx = ax + dx * f;
@@ -562,23 +630,38 @@ export class LiveTransitLayer {
     this.lastFrame = now;
     const k = dt >= EASE_S ? 1 : dt / EASE_S;
     const tNow = (Date.now() - this.t0) / 1000;
-    if (tNow > MAX_PROJECT_S && this.vehicles.length) this.set([]);
+    if (tNow > MAX_PROJECT_S && this.core.length) this.set([]);
+    this.vehicles.length=this.core.length;
+    const wall=Date.now();
+    for(const v of this.extras)if(this.external(v,wall))this.vehicles.push(v);
     let ti = 0;
     let mi = 0;
     this.roadCount = 0;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
-      this.project(v, tNow);
-      v.x += (v.tx - v.x) * k;
-      v.z += (v.tz - v.z) * k;
+      if(!v.extra)this.project(v, tNow);
+      if(v.path){
+        if(v.correction?.path===v.path) {
+          v.correction.metres*=1-k;
+          v.s+=v.correction.metres;
+          const p=samplePath(v.path,v.s);
+          v.tx=p.x;v.tz=p.z;v.hx=p.hx;v.hz=p.hz;v.elevation=p.elevation;
+          if(Math.abs(v.correction.metres)<.01)v.correction=undefined;
+        }else v.correction=undefined;
+        v.x=v.tx;v.z=v.tz;
+      }else{
+        v.x += (v.tx - v.x) * k;
+        v.z += (v.tz - v.z) * k;
+      }
       if (v.kind === 0 || v.kind === 1) {
         const mesh = v.kind === 0 ? this.trams : this.metros;
         const idx = v.kind === 0 ? ti : mi;
-        this.dummy.position.set(v.x, 0.9, v.z);
+        if(idx>=mesh.instanceMatrix.count) continue;
+        this.dummy.position.set(v.x, 0.9+v.elevation, v.z);
         this.dummy.rotation.set(0, Math.atan2(-v.hz, v.hx), 0);
         this.dummy.updateMatrix();
         mesh.setMatrixAt(idx, this.dummy.matrix);
-        const c = FIX_COLORS[v.kind];
+        const c = this.markColor(v);
         // a standing vehicle dims slightly so a platform stop reads at a
         // glance — from the projection where there is one, from the reported
         // door state where there is not
@@ -591,14 +674,14 @@ export class LiveTransitLayer {
       if (this.roadCount < this.cap) {
         const p = this.roadCount++;
         this.pos[p * 3] = v.x;
-        this.pos[p * 3 + 1] = 8;
+        this.pos[p * 3 + 1] = 8+Math.max(0,v.elevation);
         this.pos[p * 3 + 2] = v.z;
-        const c = FIX_COLORS[v.kind] ?? FIX_COLORS[2];
+        const c = this.markColor(v);
         // Same dimming the trams and metros get. A bus that has finished its
         // trip and is sitting at a terminus really is stationary, and a marker
         // that reads as parked is the difference between "this is standing"
         // and "this display is broken".
-        const dim = (v.plan ? v.speed < 0.5 : true) ? 0.62 : 1;
+        const dim = (v.plan ? v.speed < 0.5 : !v.extra) ? 0.76 : 1;
         this.col[p * 3] = c[0] * dim;
         this.col[p * 3 + 1] = c[1] * dim;
         this.col[p * 3 + 2] = c[2] * dim;
@@ -616,8 +699,11 @@ export class LiveTransitLayer {
     (geo.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
   }
 
-  /** Kinds that carry enough identity to be worth following. */
-  static readonly PICKABLE = new Set([0, 1, 4]); // tram, metro, ferry
+  markColor(v:LiveVeh){
+    if(!this.delayColors||v.kind>4)return FIX_COLORS[v.kind]??FIX_COLORS[2];
+    return v.delay===null?[154,163,175]:v.delay>=300?[255,74,63]:v.delay>=60?[255,183,42]:[61,225,164];
+  }
+  static readonly PICKABLE = new Set([0,1,2,3,4,5,6]);
 
   vehicleInfo(index: number): { x: number; z: number; speed: number; label: string } | null {
     const v = this.vehicles[index];

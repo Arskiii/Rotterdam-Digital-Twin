@@ -359,6 +359,15 @@ svg {
   color: var(--text);
 }
 
+#scale-switch #explore-btn {
+  color: #8ee2d1;
+  font-weight: 600;
+  border-left: 1px solid var(--line);
+}
+#scale-switch #explore-btn[aria-expanded="true"] {
+  color: #102521;
+  background: #8ee2d1;
+}
 #map-activity {
   position: absolute;
   bottom: 164px;
